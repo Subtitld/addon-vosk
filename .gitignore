@@ -17,3 +17,5 @@ venv/
 Thumbs.db
 .idea/
 .vscode/
+release-staging-haiku/
+*.zip
