@@ -5,6 +5,6 @@ The package exists so the entry-point can be invoked both directly
 PyInstaller binary (`bin/vosk-addon`).
 """
 
-__version__ = '26.11.1'
+__version__ = '26.11.2'
 ADDON_ID = 'vosk'
 PROTOCOL_VERSION = 1
