@@ -10,7 +10,8 @@
   "executable": "vosk-addon/vosk-addon",
   "protocol": 1,
   "startup_timeout_sec": 30,
-  "platforms": ["linux", "macos", "windows"],
+  "platforms": ["linux", "macos", "windows", "haiku"],
+  "haiku_packages": ["python3.14", "vosk_python3.14"],
   "tasks": ["asr.transcribe"],
   "languages": [
     "en", "en-us",

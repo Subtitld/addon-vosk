@@ -110,9 +110,68 @@ jobs:
             ${{ env.ARCHIVE_NAME }}.sha256
           if-no-files-found: error
 
+  build-haiku:
+    name: Build haiku-x86_64
+    runs-on: ubuntu-22.04
+    # Not frozen: on Haiku the add-on runs on HaikuPorts' Python, with Vosk
+    # from the Haiku package manifest.json lists (vosk_python3.14, on
+    # hpkg.subtitld.org, carries libvosk built on Haiku). The add-on itself is
+    # pure Python, so the zip builds here; see tools/build_haiku.py. Its tests
+    # run on Haiku, on the build VM, before a release.
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build the Haiku zip
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive=$(python tools/build_haiku.py)
+          echo "ARCHIVE_NAME=$(basename "$archive")" >> "$GITHUB_ENV"
+
+      - name: Assert the archive is complete
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, sys, zipfile
+          name = os.environ['ARCHIVE_NAME']
+          zf = zipfile.ZipFile(name)
+          names = set(zf.namelist())
+          manifest = json.loads(zf.read('manifest.json'))
+          problems = []
+          if manifest != json.load(open('manifest.json', encoding='utf-8')):
+              problems.append('manifest differs from the repo')
+          if not zf.getinfo(manifest['executable']).external_attr >> 16 & 0o111:
+              problems.append('launcher is not executable')
+          required = ['manifest.json', 'LICENSE', 'README.md', manifest['executable'], 'vosk-addon/boot.py',
+                      'vosk-addon/app/vosk_addon/__main__.py']
+          problems += [f'missing {r}' for r in required if r not in names]
+          if problems:
+              sys.exit('FATAL: ' + '; '.join(problems))
+          print(f'{name}: {len(names)} entries, all required files present')
+          PY
+
+      - name: Checksum
+        shell: bash
+        run: |
+          python -c "import hashlib,os;p=os.environ['ARCHIVE_NAME'];print(hashlib.sha256(open(p,'rb').read()).hexdigest())" > "${ARCHIVE_NAME}.sha256"
+          cat "${ARCHIVE_NAME}.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: haiku-x86_64
+          path: |
+            ${{ env.ARCHIVE_NAME }}
+            ${{ env.ARCHIVE_NAME }}.sha256
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    needs: build
+    needs: [build, build-haiku]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-22.04
 

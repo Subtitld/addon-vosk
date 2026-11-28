@@ -314,6 +314,24 @@ def _tool_env() -> dict[str, str] | None:
     return env
 
 
+# Haiku's fork() fails with "Out of memory" once a model has run (it reserves
+# room to copy what it wrote), and its posix_spawn forks too as soon as it has
+# file actions to carry out; a second file comes after the model. So on Haiku a
+# shell is spawned with none, sets up ffmpeg's files itself and becomes ffmpeg.
+HAIKU = sys.platform.startswith('haiku')
+_HAIKU_SCRIPT = 'err=$1; shift; exec "$@" </dev/null >/dev/null 2>"$err"'
+
+
+def _ffmpeg_haiku(command: list[str]) -> tuple[int, str]:
+    """Run `command` to the end (Haiku): its exit code and what it wrote on stderr."""
+    with tempfile.TemporaryDirectory(prefix='ffmpeg-') as folder:
+        err = os.path.join(folder, 'errors.txt')
+        pid = os.posix_spawn('/bin/sh', ['sh', '-c', _HAIKU_SCRIPT, 'sh', err, *command], _tool_env() or os.environ)
+        _, status = os.waitpid(pid, 0)
+        with open(err, encoding='utf-8', errors='replace') as f:
+            return os.waitstatus_to_exitcode(status), f.read()
+
+
 def _convert_to_pcm16k_mono(src: str, dst: str) -> None:
     """Re-encode any input to 16 kHz mono signed-16 WAV. Vosk requires this
     exact format; sending anything else either errors or produces garbage."""
@@ -329,18 +347,26 @@ def _convert_to_pcm16k_mono(src: str, dst: str) -> None:
         startupinfo.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startupinfo.wShowWindow = 0  # SW_HIDE
 
+    command = [
+        ffmpeg, '-nostdin', '-y',
+        '-i', src,
+        '-acodec', 'pcm_s16le',
+        '-ar', '16000',
+        '-ac', '1',
+        '-f', 'wav',
+        dst,
+    ]
+    if HAIKU:
+        returncode, errors = _ffmpeg_haiku(command)
+        if returncode != 0:
+            tail = errors.strip().splitlines()[-5:]
+            raise RuntimeError(f'ffmpeg failed (rc={returncode}): ' + ' | '.join(tail))
+        return
+
     # `-nostdin` plus stdin=DEVNULL: ffmpeg polls stdin for keystrokes, and
     # ours carries host frames — a `cancel` sent mid-conversion would vanish.
     proc = subprocess.run(
-        [
-            ffmpeg, '-nostdin', '-y',
-            '-i', src,
-            '-acodec', 'pcm_s16le',
-            '-ar', '16000',
-            '-ac', '1',
-            '-f', 'wav',
-            dst,
-        ],
+        command,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
